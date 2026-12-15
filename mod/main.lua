@@ -21,9 +21,11 @@ local wasTabHeld = false
 local tabSnapshot = nil
 local lastTabEvalFrame = -999
 local tabState = {
+    selectedIdx = 1,
     leftScroll = 0,
     rightScroll = 0,
-    showDiceTab = false,
+    rightMode = 1, -- 1: Selected Item + Synergies, 2: All Build Synergies, 3: Dice Rooms
+    maxRightScroll = 0,
 }
 
 local function makePickupKey(pickup)
@@ -31,6 +33,18 @@ local function makePickupKey(pickup)
         return nil
     end
     return pickup.kind .. ":" .. tostring(pickup.id) .. ":" .. tostring(pickup.isGolden)
+end
+
+local function anyKeyTriggered(keys)
+    if not keys then
+        return false
+    end
+    for _, key in ipairs(keys) do
+        if Input.IsButtonTriggered(key, 0) then
+            return true
+        end
+    end
+    return false
 end
 
 local function isMapButtonPressed()
@@ -77,9 +91,9 @@ local function handleLiveScroll()
         return
     end
 
-    if Input.IsButtonTriggered(Config.SCROLL_UP_KEY, 0) then
+    if anyKeyTriggered(Config.SCROLL_UP_KEYS) then
         scrollOffset = math.max(0, scrollOffset - 1)
-    elseif Input.IsButtonTriggered(Config.SCROLL_DOWN_KEY, 0) then
+    elseif anyKeyTriggered(Config.SCROLL_DOWN_KEYS) then
         scrollOffset = math.min(maxOffset, scrollOffset + 1)
     end
 end
@@ -89,24 +103,32 @@ local function handleTabInput()
         return
     end
 
-    if Input.IsButtonTriggered(Config.TAB_RIGHT_MODE_KEY, 0) then
-        tabState.showDiceTab = not tabState.showDiceTab
+    if anyKeyTriggered(Config.TAB_RIGHT_MODE_KEYS) then
+        tabState.rightMode = (tabState.rightMode % 3) + 1
+        tabState.rightScroll = 0
     end
 
-    local maxLeft = math.max(0, #tabSnapshot.passives - Config.TAB_MAX_PASSIVES)
-    tabState.leftScroll = math.min(tabState.leftScroll, maxLeft)
-    if Input.IsButtonTriggered(Config.SCROLL_UP_KEY, 0) then
-        tabState.leftScroll = math.max(0, tabState.leftScroll - 1)
-    elseif Input.IsButtonTriggered(Config.SCROLL_DOWN_KEY, 0) then
-        tabState.leftScroll = math.min(maxLeft, tabState.leftScroll + 1)
+    local totalItems = #(tabSnapshot.allItems or {})
+    if totalItems > 0 then
+        tabState.selectedIdx = math.max(1, math.min(tabState.selectedIdx, totalItems))
+        if anyKeyTriggered(Config.SCROLL_UP_KEYS) then
+            if tabState.selectedIdx > 1 then
+                tabState.selectedIdx = tabState.selectedIdx - 1
+                tabState.rightScroll = 0
+            end
+        elseif anyKeyTriggered(Config.SCROLL_DOWN_KEYS) then
+            if tabState.selectedIdx < totalItems then
+                tabState.selectedIdx = tabState.selectedIdx + 1
+                tabState.rightScroll = 0
+            end
+        end
     end
 
-    local maxRight = math.max(0, #tabSnapshot.buildSynergies - Config.TAB_MAX_SYNERGIES)
-    tabState.rightScroll = math.min(tabState.rightScroll, maxRight)
-    if Input.IsButtonTriggered(Config.TAB_RIGHT_SCROLL_UP, 0) then
-        tabState.rightScroll = math.max(0, tabState.rightScroll - 1)
-    elseif Input.IsButtonTriggered(Config.TAB_RIGHT_SCROLL_DOWN, 0) then
-        tabState.rightScroll = math.min(maxRight, tabState.rightScroll + 1)
+    local step = Config.TAB_RIGHT_SCROLL_STEP or 3
+    if anyKeyTriggered(Config.TAB_RIGHT_SCROLL_UP_KEYS) then
+        tabState.rightScroll = math.max(0, tabState.rightScroll - step)
+    elseif anyKeyTriggered(Config.TAB_RIGHT_SCROLL_DOWN_KEYS) then
+        tabState.rightScroll = math.min(tabState.maxRightScroll or 0, tabState.rightScroll + step)
     end
 end
 
@@ -128,14 +150,13 @@ function mod:OnRender()
         return
     end
 
-    -- 1. TAB / Map overlay: full loadout, active build synergies, and Dice Room reference
+    -- 1. TAB / Map overlay: selectable loadout, full item details, build synergies, and Dice Room guide
     if Config.SHOW_ON_TAB and isMapButtonPressed() then
         local frame = game:GetFrameCount()
         if not wasTabHeld then
             wasTabHeld = true
             tabSnapshot = Inventory.snapshot()
             lastTabEvalFrame = frame
-            tabState.leftScroll = 0
             tabState.rightScroll = 0
         elseif (frame - lastTabEvalFrame) >= Config.CACHE_REFRESH_FRAMES then
             tabSnapshot = Inventory.snapshot()

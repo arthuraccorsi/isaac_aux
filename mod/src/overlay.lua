@@ -93,6 +93,9 @@ local function wrapText(text, maxChars)
 end
 
 local function drawShadowedLine(text, x, y, scale, colorKey, alpha)
+    if not text or text == "" then
+        return
+    end
     local palette = getPalette(alpha)
     local color = palette[colorKey] or palette.white
     font:DrawStringScaledUTF8(text, x + 1, y + 1, scale, scale, palette.shadow, 0, false)
@@ -100,11 +103,11 @@ local function drawShadowedLine(text, x, y, scale, colorKey, alpha)
 end
 
 local function getTitleColorKey(info)
-    if info.kind == "collectible" then
+    if info.kind == "collectible" or info.kind == "passive" or info.kind == "active" then
         if info.quality ~= nil and QUALITY_COLOR_KEYS[info.quality] then
             return QUALITY_COLOR_KEYS[info.quality]
         end
-        return "white"
+        return info.kind == "active" and "amber" or "white"
     elseif info.kind == "trinket" then
         return info.isGolden and "gold" or "amber"
     elseif info.kind == "card" then
@@ -188,7 +191,7 @@ function Overlay.render(info, scrollOffset, config)
 
         local synHeader = "Interactions (" .. tostring(total) .. ")"
         if total > maxVis then
-            synHeader = synHeader .. " [" .. tostring(startIdx) .. "-" .. tostring(endIdx) .. " | [ / ]]"
+            synHeader = synHeader .. " [" .. tostring(startIdx) .. "-" .. tostring(endIdx) .. " | I/K or Num8/2]"
         end
         drawShadowedLine(synHeader, x, y, scale, "amber")
         y = y + lh + 1
@@ -255,6 +258,37 @@ function Overlay.renderDiceRoom(diceInfo, config)
     end
 end
 
+local function pushLine(lines, text, colorKey, scaleMult)
+    table.insert(lines, {
+        text = text or "",
+        colorKey = colorKey or "white",
+        scaleMult = scaleMult or 1.0,
+    })
+end
+
+local function appendWrapped(lines, text, maxChars, colorKey, scaleMult, firstPrefix, contPrefix)
+    local wrapped = wrapText(text, maxChars)
+    local fp = firstPrefix or ""
+    local cp = contPrefix or ""
+    for idx, line in ipairs(wrapped) do
+        pushLine(lines, (idx == 1 and fp or cp) .. line, colorKey, scaleMult)
+    end
+end
+
+local function appendSynergies(lines, syns, maxChars)
+    if #syns == 0 then
+        pushLine(lines, "No active synergies in current build.", "muted", 0.95)
+        return
+    end
+    for _, s in ipairs(syns) do
+        local style = SYNERGY_STYLE[s.type] or SYNERGY_STYLE.note
+        local titleLine = style.tag .. s.nameA .. " + " .. s.nameB
+        appendWrapped(lines, titleLine, maxChars, style.colorKey, 1.0)
+        appendWrapped(lines, s.text, maxChars - 2, "white", 0.94, "  ", "  ")
+        pushLine(lines, "", "white", 1.0)
+    end
+end
+
 function Overlay.renderTabOverlay(snapshot, state, config, opacity)
     if not snapshot then
         return
@@ -270,159 +304,131 @@ function Overlay.renderTabOverlay(snapshot, state, config, opacity)
     local leftSafeX, offsetY, rightSafeMargin = getSafeHudMargins()
     local leftX = math.max(config.TAB_MARGIN_X, leftSafeX)
     local rightEdge = screenW - rightSafeMargin
-    local rightX = math.max(math.floor(screenW * 0.50), rightEdge - 138)
+    local leftWidth = config.TAB_LEFT_WIDTH or 134
+    local rightX = math.min(leftX + leftWidth, math.max(leftX + 95, rightEdge - 140))
     local topY = config.TAB_TOP_Y + offsetY
     local scale = config.TAB_TEXT_SCALE
     local lh = config.TAB_LINE_HEIGHT
-    local colChars = config.TAB_COLUMN_CHARS
+    local leftChars = config.TAB_LEFT_CHARS or 26
+    local rightPixelWidth = math.max(110, rightEdge - rightX)
+    local rightChars = math.max(26, math.floor(rightPixelWidth / (scale * 7.6)))
     local maxY = screenH - 14 - offsetY
 
-    -- ================= LEFT COLUMN: CURRENT LOADOUT =================
-    local y = topY
-    drawShadowedLine("ISAAC AUX - LOADOUT", leftX, y, scale * 1.1, "gold", alpha)
-    y = y + lh + 3
+    -- ================= LEFT COLUMN: SELECTABLE LOADOUT LIST =================
+    local allItems = snapshot.allItems or {}
+    local totalItems = #allItems
+    local ly = topY
 
-    -- Active items
-    if #snapshot.actives > 0 then
-        drawShadowedLine("Active Items:", leftX, y, scale, "amber", alpha)
-        y = y + lh
-        for _, a in ipairs(snapshot.actives) do
-            if y > maxY then break end
-            local label = "[" .. a.slotLabel .. "] " .. a.name
-            drawShadowedLine(truncate(label, colChars), leftX, y, scale, "white", alpha)
-            y = y + lh
-            if a.effect ~= "" and y <= maxY then
-                drawShadowedLine("  " .. truncate(a.effect, colChars - 2), leftX, y, scale * 0.92, "muted", alpha)
-                y = y + lh
-            end
-        end
-        y = y + 2
-    end
+    local leftHeader = "LOADOUT (" .. tostring(totalItems) .. ") [I/K | Num8/2]"
+    drawShadowedLine(leftHeader, leftX, ly, scale * 1.05, "gold", alpha)
+    ly = ly + lh + 3
 
-    -- Cards / Runes / Soul Stones
-    if #snapshot.cards > 0 and y <= maxY then
-        drawShadowedLine("Cards / Runes:", leftX, y, scale, "blue", alpha)
-        y = y + lh
-        for _, c in ipairs(snapshot.cards) do
-            if y > maxY then break end
-            drawShadowedLine(truncate(c.name .. " [" .. c.category .. "]", colChars), leftX, y, scale, "white", alpha)
-            y = y + lh
-            if c.effect ~= "" and y <= maxY then
-                drawShadowedLine("  " .. truncate(c.effect, colChars - 2), leftX, y, scale * 0.92, "muted", alpha)
-                y = y + lh
-            end
-        end
-        y = y + 2
-    end
-
-    -- Trinkets (Held + Gulped)
-    if #snapshot.trinkets > 0 and y <= maxY then
-        drawShadowedLine("Trinkets:", leftX, y, scale, "amber", alpha)
-        y = y + lh
-        for _, t in ipairs(snapshot.trinkets) do
-            if y > maxY then break end
-            local tag = t.isGolden and " [GOLD]" or (t.gulped and " [GULPED]" or "")
-            local colorKey = t.isGolden and "gold" or "white"
-            drawShadowedLine(truncate(t.name .. tag, colChars), leftX, y, scale, colorKey, alpha)
-            y = y + lh
-            if t.effect ~= "" and y <= maxY then
-                drawShadowedLine("  " .. truncate(t.effect, colChars - 2), leftX, y, scale * 0.92, "muted", alpha)
-                y = y + lh
-            end
-        end
-        y = y + 2
-    end
-
-    -- Passive Collectibles (scrollable with [ / ])
-    local passives = snapshot.passives
-    local totalP = #passives
-    if y <= maxY then
-        local maxVisP = config.TAB_MAX_PASSIVES
-        local startP = math.max(1, math.min(state.leftScroll + 1, math.max(1, totalP - maxVisP + 1)))
-        local endP = math.min(totalP, startP + maxVisP - 1)
-        local pHeader = "Passives (" .. tostring(totalP) .. ")"
-        if totalP > maxVisP then
-            pHeader = pHeader .. " [" .. tostring(startP) .. "-" .. tostring(endP) .. " | [ / ]]"
-        end
-        drawShadowedLine(pHeader, leftX, y, scale, "cyan", alpha)
-        y = y + lh
-
-        if totalP == 0 then
-            drawShadowedLine("  None yet.", leftX, y, scale, "muted", alpha)
-        else
-            for i = startP, endP do
-                if y > maxY then break end
-                local p = passives[i]
-                local qBadge = p.quality ~= nil and (" [Q" .. tostring(p.quality) .. "]") or ""
-                local pColorKey = (p.quality ~= nil and QUALITY_COLOR_KEYS[p.quality]) or "white"
-                drawShadowedLine(truncate(p.name .. qBadge, colChars), leftX, y, scale, pColorKey, alpha)
-                y = y + lh
-                if p.effect ~= "" and y <= maxY then
-                    drawShadowedLine("  " .. truncate(p.effect, colChars - 2), leftX, y, scale * 0.90, "muted", alpha)
-                    y = y + lh
-                end
-            end
-        end
-    end
-
-    -- ================= RIGHT COLUMN: BUILD SYNERGIES / DICE GUIDE =================
-    local ry = topY
-    if state.showDiceTab then
-        drawShadowedLine("DICE ROOMS (1-6) [/ : Synergies]", rightX, ry, scale * 1.05, "gold", alpha)
-        ry = ry + lh + 3
-
-        for pips = 1, 6 do
-            if ry > maxY then break end
-            local d = DiceRooms[pips]
-            drawShadowedLine(tostring(pips) .. "-Pip: " .. d.short, rightX, ry, scale, "amber", alpha)
-            ry = ry + lh
-            for _, line in ipairs(wrapText(d.detail, colChars)) do
-                if ry > maxY then break end
-                drawShadowedLine("  " .. line, rightX, ry, scale * 0.92, "white", alpha)
-                ry = ry + lh
-            end
-            ry = ry + 2
-        end
+    local visibleRows = math.max(3, math.floor((maxY - ly) / lh))
+    if totalItems == 0 then
+        drawShadowedLine("No items collected yet.", leftX, ly, scale, "muted", alpha)
     else
-        local syns = snapshot.buildSynergies
-        local totalS = #syns
-        local maxVisS = config.TAB_MAX_SYNERGIES
-        local startS = math.max(1, math.min(state.rightScroll + 1, math.max(1, totalS - maxVisS + 1)))
-        local endS = math.min(totalS, startS + maxVisS - 1)
+        state.selectedIdx = math.max(1, math.min(state.selectedIdx or 1, totalItems))
+        state.leftScroll = state.leftScroll or 0
 
-        local sHeader = "BUILD SYNERGIES (" .. tostring(totalS) .. ") [/ : Dice]"
-        drawShadowedLine(sHeader, rightX, ry, scale * 1.05, "green", alpha)
-        ry = ry + lh + 2
-        if totalS > maxVisS then
-            drawShadowedLine(
-                "Showing " .. tostring(startS) .. "-" .. tostring(endS) .. " (, / . to scroll)",
-                rightX,
-                ry,
-                scale * 0.9,
-                "muted",
-                alpha
-            )
-            ry = ry + lh + 1
+        if state.selectedIdx - 1 < state.leftScroll then
+            state.leftScroll = state.selectedIdx - 1
+        elseif state.selectedIdx > state.leftScroll + visibleRows then
+            state.leftScroll = state.selectedIdx - visibleRows
         end
+        state.leftScroll = math.max(0, math.min(state.leftScroll, math.max(0, totalItems - visibleRows)))
 
-        if totalS == 0 then
-            drawShadowedLine("No active synergies in current build.", rightX, ry, scale, "muted", alpha)
-        else
-            for i = startS, endS do
-                if ry > maxY then break end
-                local s = syns[i]
-                local style = SYNERGY_STYLE[s.type] or SYNERGY_STYLE.note
-                local titleLine = style.tag .. s.nameA .. " + " .. s.nameB
-                drawShadowedLine(truncate(titleLine, colChars), rightX, ry, scale, style.colorKey, alpha)
-                ry = ry + lh
-                for _, line in ipairs(wrapText(s.text, colChars - 2)) do
-                    if ry > maxY then break end
-                    drawShadowedLine("  " .. line, rightX, ry, scale * 0.92, "white", alpha)
-                    ry = ry + lh
+        local startIdx = state.leftScroll + 1
+        local endIdx = math.min(totalItems, startIdx + visibleRows - 1)
+
+        for i = startIdx, endIdx do
+            local item = allItems[i]
+            local isSelected = (i == state.selectedIdx)
+            local prefix = isSelected and "> " or "  "
+            local badge = item.badge and ("[" .. item.badge .. "] ") or ""
+            local label = prefix .. badge .. item.name
+            local colorKey = isSelected and "gold" or getTitleColorKey(item)
+            drawShadowedLine(truncate(label, leftChars), leftX, ly, scale, colorKey, alpha)
+            ly = ly + lh
+        end
+    end
+
+    -- ================= RIGHT COLUMN: FULL DETAILS / BUILD SYNERGIES / DICE =================
+    local mode = state.rightMode or 1
+    local rightLines = {}
+    local headerTitle = ""
+    local headerColor = "cyan"
+
+    if mode == 1 then
+        headerTitle = "DETAILS + SYNERGIES [J | Num5]"
+        headerColor = "cyan"
+
+        local selected = totalItems > 0 and allItems[state.selectedIdx] or nil
+        if selected then
+            local title = selected.name .. " [" .. (selected.badge or "ITEM") .. "]"
+            appendWrapped(rightLines, title, rightChars, getTitleColorKey(selected), 1.06)
+            if selected.effects and #selected.effects > 0 then
+                for _, eff in ipairs(selected.effects) do
+                    appendWrapped(rightLines, eff, rightChars - 2, "white", 0.96, "- ", "  ")
                 end
-                ry = ry + 2
+            else
+                pushLine(rightLines, "- No description available.", "muted", 0.95)
             end
+            if selected.goldenEffect and #selected.goldenEffect > 0 then
+                appendWrapped(rightLines, "Golden: " .. selected.goldenEffect, rightChars - 2, "gold", 0.96, "* ", "  ")
+            end
+            pushLine(rightLines, "", "white", 1.0)
         end
+
+        local syns = snapshot.buildSynergies or {}
+        pushLine(rightLines, "BUILD SYNERGIES (" .. tostring(#syns) .. ")", "green", 1.02)
+        appendSynergies(rightLines, syns, rightChars)
+    elseif mode == 2 then
+        local syns = snapshot.buildSynergies or {}
+        headerTitle = "BUILD SYNERGIES (" .. tostring(#syns) .. ") [J | Num5]"
+        headerColor = "green"
+        appendSynergies(rightLines, syns, rightChars)
+    else
+        headerTitle = "DICE ROOMS (1-6) [J | Num5]"
+        headerColor = "gold"
+        for pips = 1, 6 do
+            local d = DiceRooms[pips]
+            pushLine(rightLines, tostring(pips) .. "-Pip: " .. d.short, "amber", 1.0)
+            appendWrapped(rightLines, d.detail, rightChars - 2, "white", 0.94, "  ", "  ")
+            pushLine(rightLines, "", "white", 1.0)
+        end
+    end
+
+    local ry = topY
+    drawShadowedLine(headerTitle, rightX, ry, scale * 1.05, headerColor, alpha)
+    ry = ry + lh + 2
+
+    local visibleRightLines = math.max(3, math.floor((maxY - ry) / lh))
+    local totalRightLines = #rightLines
+    state.maxRightScroll = math.max(0, totalRightLines - visibleRightLines)
+    state.rightScroll = math.max(0, math.min(state.rightScroll or 0, state.maxRightScroll))
+
+    if state.maxRightScroll > 0 then
+        local pct = math.floor(((state.rightScroll + visibleRightLines) / totalRightLines) * 100)
+        drawShadowedLine(
+            "Scroll [U/O | Num4/6] (" .. tostring(pct) .. "%)",
+            rightX,
+            ry,
+            scale * 0.9,
+            "muted",
+            alpha
+        )
+        ry = ry + lh + 1
+        visibleRightLines = math.max(2, math.floor((maxY - ry) / lh))
+        state.maxRightScroll = math.max(0, totalRightLines - visibleRightLines)
+        state.rightScroll = math.max(0, math.min(state.rightScroll, state.maxRightScroll))
+    end
+
+    local startLine = state.rightScroll + 1
+    local endLine = math.min(totalRightLines, startLine + visibleRightLines - 1)
+    for i = startLine, endLine do
+        local entry = rightLines[i]
+        drawShadowedLine(entry.text, rightX, ry, scale * entry.scaleMult, entry.colorKey, alpha)
+        ry = ry + lh
     end
 end
 

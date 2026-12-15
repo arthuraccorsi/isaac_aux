@@ -16,13 +16,6 @@ local PRIORITY = {
     note = 3,
 }
 
-local function firstEffect(list)
-    if list and list[1] then
-        return list[1]
-    end
-    return ""
-end
-
 function Inventory.snapshot()
     local game = Game()
     local numPlayers = game:GetNumPlayers()
@@ -53,10 +46,13 @@ function Inventory.snapshot()
                         local data = Items[id]
                         table.insert(actives, {
                             id = id,
+                            kind = "active",
                             slotLabel = s.label,
+                            badge = s.label,
                             name = data and data.name or ("Active #" .. tostring(id)),
                             quality = data and data.q or nil,
-                            effect = data and firstEffect(data.effects) or "",
+                            effects = data and data.effects or {},
+                            goldenEffect = nil,
                         })
                     end
                 end
@@ -67,11 +63,16 @@ function Inventory.snapshot()
                 local cardId = player:GetCard(slot)
                 if cardId and cardId > 0 then
                     local data = Cards[cardId]
+                    local cat = data and data.cat or "Card"
                     table.insert(cards, {
                         id = cardId,
+                        kind = "card",
+                        category = cat,
+                        badge = cat,
                         name = data and data.name or ("Card #" .. tostring(cardId)),
-                        category = data and data.cat or "Card",
-                        effect = data and firstEffect(data.effects) or "",
+                        quality = nil,
+                        effects = data and data.effects or {},
+                        goldenEffect = nil,
                     })
                 end
             end
@@ -88,10 +89,14 @@ function Inventory.snapshot()
                         local data = Trinkets[baseId]
                         table.insert(trinkets, {
                             id = baseId,
+                            kind = "trinket",
+                            badge = isGolden and "GOLD" or "TRINKET",
                             name = data and data.name or ("Trinket #" .. tostring(baseId)),
                             isGolden = isGolden,
                             gulped = false,
-                            effect = data and firstEffect(data.effects) or "",
+                            quality = nil,
+                            effects = data and data.effects or {},
+                            goldenEffect = (isGolden and data and data.golden) or nil,
                         })
                     end
                 end
@@ -104,10 +109,14 @@ function Inventory.snapshot()
                     ownedKeys["t:" .. tostring(trinketId)] = true
                     table.insert(trinkets, {
                         id = trinketId,
+                        kind = "trinket",
+                        badge = "GULPED",
                         name = data.name,
                         isGolden = false,
                         gulped = true,
-                        effect = firstEffect(data.effects),
+                        quality = nil,
+                        effects = data.effects or {},
+                        goldenEffect = nil,
                     })
                 end
             end
@@ -118,9 +127,12 @@ function Inventory.snapshot()
                     ownedKeys["c:" .. tostring(itemId)] = true
                     table.insert(passives, {
                         id = itemId,
+                        kind = "passive",
+                        badge = data.q ~= nil and ("Q" .. tostring(data.q)) or "ITEM",
                         name = data.name,
                         quality = data.q,
-                        effect = firstEffect(data.effects),
+                        effects = data.effects or {},
+                        goldenEffect = nil,
                     })
                 end
             end
@@ -136,6 +148,21 @@ function Inventory.snapshot()
         end
         return a.name < b.name
     end)
+
+    -- Unified selectable list for the TAB overlay cursor
+    local allItems = {}
+    for _, item in ipairs(actives) do
+        table.insert(allItems, item)
+    end
+    for _, item in ipairs(cards) do
+        table.insert(allItems, item)
+    end
+    for _, item in ipairs(trinkets) do
+        table.insert(allItems, item)
+    end
+    for _, item in ipairs(passives) do
+        table.insert(allItems, item)
+    end
 
     -- 6. Active Synergies among all items/trinkets currently owned
     local buildSynergies = {}
@@ -181,6 +208,7 @@ function Inventory.snapshot()
         cards = cards,
         trinkets = trinkets,
         passives = passives,
+        allItems = allItems,
         buildSynergies = buildSynergies,
     }
 end
