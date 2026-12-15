@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata>
+    <name>Isaac Aux</name>
+    <directory>isaac_aux</directory>
+    <id></id>
+    <description>Offline in-game helper that describes nearby collectibles, trinkets, cards, and runes, and highlights special synergies, overrides, and anti-synergies with your current inventory.</description>
+    <version>0.1.0</version>
+    <visibility>Private</visibility>
+    <tag id="Lua"/>
+    <tag id="Tweaks"/>
+</metadata>
