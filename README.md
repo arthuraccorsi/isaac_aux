@@ -42,10 +42,10 @@ C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth\mods\
 | Key | Action |
 | --- | --- |
 | `F2` | Toggle mod ON / OFF |
-| Hold `TAB` | Show loadout & build synergies overlay |
-| `[` / `]` | Scroll nearby interactions / TAB passives |
-| `,` / `.` | Scroll TAB build synergies |
-| `/` | Toggle Dice Room guide while holding `TAB` |
+| Hold `TAB` | Show loadout, full item details & build synergies overlay |
+| `I` / `K` or `Numpad 8` / `2` | Move item cursor in `TAB` overlay / scroll nearby pickup interactions |
+| `U` / `O` or `Numpad 4` / `6` | Scroll full description & synergies panel while holding `TAB` |
+| `J` or `Numpad 5` | Switch right panel (`Details + Synergies` / `All Synergies` / `Dice Rooms`) |
 
 Settings and hotkeys can be customized in [`mod/src/config.lua`](mod/src/config.lua).
 
